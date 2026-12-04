@@ -239,9 +239,9 @@ public sealed class AnalyticsJourneyMetricsTests
                             or MetricTags.Consumer
                             or MetricTags.Stage
                             or MetricTags.FailureReason
-                            or MetricTags.Severity
                             or MetricTags.Source
                             or MetricTags.Outcome
+                        || tag.Key == MetricTags.Severity
                 )
         );
     }
