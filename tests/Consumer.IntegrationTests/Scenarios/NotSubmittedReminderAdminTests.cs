@@ -128,7 +128,7 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task WhenSecondReminderIsDisabled_ShouldRejectScanAndReportItsOwnRun()
+    public async Task WhenSecondReminderIsOutsideSendWindow_ShouldRejectScanAndReportItsOwnRun()
     {
         await using var host = await ReminderAdminHost.Start(TimeSpan.Zero);
         using var client = await host.CreateReadyClient();
@@ -150,9 +150,30 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
 
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        Assert.Contains(NotSubmittedReminderCutoverGuard.DisabledReason, rejectedBody, StringComparison.Ordinal);
+        Assert.Contains(NotSubmittedReminderCutoverGuard.OutsideSendWindowReason, rejectedBody, StringComparison.Ordinal);
         Assert.Equal(NotSubmittedReminderCampaign.Email2.Name, status.GetProperty("campaign").GetString());
         Assert.Equal("not-started", status.GetProperty("status").GetString());
+        Assert.Equal(1, host.State.UnsubmittedReads);
+    }
+
+    [Fact]
+    public async Task WhenSecondReminderIsDisabled_ShouldRejectScanWithDisabledReason()
+    {
+        await using var host = await ReminderAdminHost.Start(
+            TimeSpan.Zero,
+            new Dictionary<string, string?> { ["NotSubmittedReminder2:Enabled"] = "false" }
+        );
+        using var client = await host.CreateReadyClient();
+        await WaitForCompletedStatus(client);
+
+        using var rejected = await client.SendAsync(
+            Request(HttpMethod.Post, SecondScanRoute + "?reopen=true", Secret),
+            TestContext.Current.CancellationToken
+        );
+        var rejectedBody = await rejected.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Contains(NotSubmittedReminderCutoverGuard.DisabledReason, rejectedBody, StringComparison.Ordinal);
         Assert.Equal(1, host.State.UnsubmittedReads);
     }
 
@@ -208,7 +229,13 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
             State = new NotSubmittedReminderHttpState { ObligationYear = obligationYear };
         }
 
-        public static async Task<ReminderAdminHost> Start(TimeSpan scheduleOffset)
+        public static Task<ReminderAdminHost> Start(TimeSpan scheduleOffset) =>
+            Start(scheduleOffset, overrides: null);
+
+        public static async Task<ReminderAdminHost> Start(
+            TimeSpan scheduleOffset,
+            Dictionary<string, string?>? overrides
+        )
         {
             var token = TestContext.Current.CancellationToken;
             var londonNow = TimeZoneInfo.ConvertTime(
@@ -240,28 +267,31 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
 
                 var address = host._dependencies.Urls.Single();
                 using var notify = new HttpClient { BaseAddress = new Uri("http://localhost:8086") };
-                host._factory = new AdministrationApplicationFactory(
-                    host.Sqs,
-                    host._mongo,
-                    new Dictionary<string, string?>
-                    {
-                        ["NotificationCommandDelivery:QueueUrl"] = host.Sqs.CommandUrl,
-                        ["Mongo:DatabaseName"] = host._database,
-                        ["Notify:ApiKey"] = await notify.GetStringAsync("/test/api-key", token),
-                        ["WasteObligations:BaseAddress"] = address,
-                        ["WasteObligations:Username"] = "isolated-reader",
-                        ["WasteObligations:Password"] = "synthetic-read-secret",
-                        ["AccountBackend:BaseAddress"] = address,
-                        ["AccountBackend:TokenEndpoint"] = address + "/token",
-                        ["AccountBackend:ClientId"] = "isolated-reader",
-                        ["AccountBackend:ClientSecret"] = "synthetic-read-secret",
-                        ["NotSubmittedReminder:Month"] = scheduled.Month.ToString(CultureInfo.InvariantCulture),
-                        ["NotSubmittedReminder:Day"] = scheduled.Day.ToString(CultureInfo.InvariantCulture),
-                        ["NotSubmittedReminder:ObligationYearOverride"] = obligationYear.ToString(
-                            CultureInfo.InvariantCulture
-                        ),
-                    }
-                );
+                var hostOverrides = new Dictionary<string, string?>
+                {
+                    ["NotificationCommandDelivery:QueueUrl"] = host.Sqs.CommandUrl,
+                    ["Mongo:DatabaseName"] = host._database,
+                    ["Notify:ApiKey"] = await notify.GetStringAsync("/test/api-key", token),
+                    ["WasteObligations:BaseAddress"] = address,
+                    ["WasteObligations:Username"] = "isolated-reader",
+                    ["WasteObligations:Password"] = "synthetic-read-secret",
+                    ["AccountBackend:BaseAddress"] = address,
+                    ["AccountBackend:TokenEndpoint"] = address + "/token",
+                    ["AccountBackend:ClientId"] = "isolated-reader",
+                    ["AccountBackend:ClientSecret"] = "synthetic-read-secret",
+                    ["NotSubmittedReminder:Month"] = scheduled.Month.ToString(CultureInfo.InvariantCulture),
+                    ["NotSubmittedReminder:Day"] = scheduled.Day.ToString(CultureInfo.InvariantCulture),
+                    ["NotSubmittedReminder:ObligationYearOverride"] = obligationYear.ToString(
+                        CultureInfo.InvariantCulture
+                    ),
+                };
+                if (overrides is not null)
+                {
+                    foreach (var entry in overrides)
+                        hostOverrides[entry.Key] = entry.Value;
+                }
+
+                host._factory = new AdministrationApplicationFactory(host.Sqs, host._mongo, hostOverrides);
 
                 return host;
             }

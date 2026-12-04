@@ -27,7 +27,7 @@ public sealed class NotSubmittedReminderRegistrationTests
 
         Assert.Equal((false, 12, 1, 10), (first.Enabled, first.Month, first.Day, first.Hour));
         Assert.Empty(first.Personalisation);
-        Assert.Equal((false, 1, 1, 10), (second.Enabled, second.Month, second.Day, second.Hour));
+        Assert.Equal((true, 1, 4, 10), (second.Enabled, second.Month, second.Day, second.Hour));
         Assert.Equal(
             "https://report-data.example.test/report-data",
             second.Personalisation["reportPackagingDataAccountUrl"]
