@@ -214,6 +214,7 @@ public sealed class AnalyticsJourneyMetricsTests
                 tag => tag.Key == MetricTags.FailureReason && Equals(tag.Value, expectedReason)
             );
             Assert.Contains(failure.Tags, tag => tag.Key == MetricTags.Consumer && Equals(tag.Value, "analytics"));
+            Assert.Contains(failure.Tags, tag => tag.Key == MetricTags.Severity && Equals(tag.Value, "error"));
             Assert.Contains(
                 failure.Tags,
                 tag => tag.Key == MetricTags.Stage && Equals(tag.Value, expectedFailureStage)
@@ -240,6 +241,7 @@ public sealed class AnalyticsJourneyMetricsTests
                             or MetricTags.FailureReason
                             or MetricTags.Source
                             or MetricTags.Outcome
+                        || tag.Key == MetricTags.Severity
                 )
         );
     }

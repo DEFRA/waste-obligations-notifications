@@ -156,6 +156,7 @@ public sealed class MetricsExporterTests
                         ["Consumer"] = "analytics",
                         ["Stage"] = "parse",
                         ["FailureReason"] = "invalid-event-data",
+                        ["Severity"] = "error",
                     }
                 )
                 : (9, "Count", []),
@@ -306,6 +307,7 @@ public sealed class MetricsExporterTests
                 new KeyValuePair<string, object?>("Consumer", PrivateValue),
                 new KeyValuePair<string, object?>("Stage", PrivateValue),
                 new KeyValuePair<string, object?>("FailureReason", PrivateValue),
+                new KeyValuePair<string, object?>("Severity", PrivateValue),
                 new KeyValuePair<string, object?>("Source", PrivateValue),
                 new KeyValuePair<string, object?>("EventId", PrivateValue)
             );

@@ -75,11 +75,12 @@ public sealed class NotificationJourneyMetrics : INotificationJourneyMetrics
         _published.Add(1, tags);
     }
 
-    public void RecordFailure(string consumer, string stage, string? failureReason = null)
+    public void RecordFailure(string consumer, string stage, string? failureReason = null, string severity = "error")
     {
         var tags = ServiceTags();
         tags.Add(MetricTags.Consumer, consumer);
         tags.Add(MetricTags.Stage, stage);
+        tags.Add(MetricTags.Severity, severity);
 
         if (failureReason is not null)
             tags.Add(MetricTags.FailureReason, failureReason);

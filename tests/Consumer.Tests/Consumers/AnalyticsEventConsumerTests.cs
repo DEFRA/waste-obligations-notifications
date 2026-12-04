@@ -203,7 +203,7 @@ public class AnalyticsEventConsumerTests
     }
 
     [Fact]
-    public async Task Start_WhenMessageContentEncodingIsUnsupported_ShouldWarnAndRetainMessageForRetry()
+    public async Task Start_WhenMessageContentEncodingIsUnsupported_ShouldLogErrorAndRetainMessageForRetry()
     {
         var sqsClient = Substitute.For<IAmazonSQS>();
         sqsClient
@@ -216,7 +216,7 @@ public class AnalyticsEventConsumerTests
         await logger.WaitForMessage("Analytics event consumption failed", TestContext.Current.CancellationToken);
         await subject.StopAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        Assert.Equal(LogLevel.Error, Assert.Single(logger.Levels));
 
         await sqsClient
             .DidNotReceive()
@@ -224,7 +224,7 @@ public class AnalyticsEventConsumerTests
     }
 
     [Fact]
-    public async Task Start_WhenReceivingMessageFails_ShouldWarnWithoutError()
+    public async Task Start_WhenReceivingMessageFails_ShouldLogError()
     {
         var sqsClient = Substitute.For<IAmazonSQS>();
         sqsClient
@@ -237,7 +237,7 @@ public class AnalyticsEventConsumerTests
         await logger.WaitForMessage("Analytics event consumption failed", TestContext.Current.CancellationToken);
         await subject.StopAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        Assert.Equal(LogLevel.Error, Assert.Single(logger.Levels));
 
         Assert.Contains(
             logger.Messages,
