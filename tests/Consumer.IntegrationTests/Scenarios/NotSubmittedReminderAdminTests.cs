@@ -130,7 +130,10 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
     [Fact]
     public async Task WhenSecondReminderIsOutsideSendWindow_ShouldRejectScanAndReportItsOwnRun()
     {
-        await using var host = await ReminderAdminHost.Start(TimeSpan.Zero);
+        await using var host = await ReminderAdminHost.Start(
+            TimeSpan.Zero,
+            new Dictionary<string, string?> { ["NotSubmittedReminder2:Enabled"] = "true" }
+        );
         using var client = await host.CreateReadyClient();
         await WaitForCompletedStatus(client);
 
@@ -163,10 +166,7 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
     [Fact]
     public async Task WhenSecondReminderIsDisabled_ShouldRejectScanWithDisabledReason()
     {
-        await using var host = await ReminderAdminHost.Start(
-            TimeSpan.Zero,
-            new Dictionary<string, string?> { ["NotSubmittedReminder2:Enabled"] = "false" }
-        );
+        await using var host = await ReminderAdminHost.Start(TimeSpan.Zero);
         using var client = await host.CreateReadyClient();
         await WaitForCompletedStatus(client);
 
