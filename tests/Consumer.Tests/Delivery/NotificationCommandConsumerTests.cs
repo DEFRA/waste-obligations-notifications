@@ -442,7 +442,7 @@ public sealed class NotificationCommandConsumerTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Start_WhenReceiveOrProcessingFails_ShouldWarnAndBackOffBeforeRetry(bool receiveFails)
+    public async Task Start_WhenReceiveOrProcessingFails_ShouldLogErrorAndBackOffBeforeRetry(bool receiveFails)
     {
         var receivedAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sqsClient = Substitute.For<IAmazonSQS>();
@@ -478,7 +478,7 @@ public sealed class NotificationCommandConsumerTests : IDisposable
         await subject.StopAsync(TestContext.Current.CancellationToken);
 
         Assert.Single(logger.Messages);
-        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        Assert.Equal(LogLevel.Error, Assert.Single(logger.Levels));
         await sqsClient
             .DidNotReceive()
             .DeleteMessageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -488,6 +488,7 @@ public sealed class NotificationCommandConsumerTests : IDisposable
     public async Task Start_WhenReceiveTimesOut_ShouldLogAndBackOffButShutdownCancellationShouldNotLog()
     {
         var receivedAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var journeyMetrics = Substitute.For<INotificationJourneyMetrics>();
         var sqsClient = Substitute.For<IAmazonSQS>();
         sqsClient
             .ReceiveMessageAsync(Arg.Any<ReceiveMessageRequest>(), Arg.Any<CancellationToken>())
@@ -512,7 +513,8 @@ public sealed class NotificationCommandConsumerTests : IDisposable
             Substitute.For<INotificationDeliveryRecordStore>(),
             logger,
             pollIntervalSeconds: 2,
-            receiveTimeoutSeconds: 1
+            receiveTimeoutSeconds: 1,
+            journeyMetrics: journeyMetrics
         );
 
         await subject.StartAsync(TestContext.Current.CancellationToken);
@@ -524,6 +526,8 @@ public sealed class NotificationCommandConsumerTests : IDisposable
 
         Assert.Single(logger.Messages);
         Assert.Empty(logger.Exceptions);
+        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        journeyMetrics.Received(1).RecordFailure("delivery", "receive", null, "warning");
         Assert.Contains(
             logger.Messages,
             message => message.Contains("queue-error (TimeoutException)", StringComparison.Ordinal)
@@ -866,7 +870,7 @@ public sealed class NotificationCommandConsumerTests : IDisposable
             logger.Messages,
             message => message.Contains("private metric detail", StringComparison.Ordinal)
         );
-        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        Assert.Equal(LogLevel.Error, Assert.Single(logger.Levels));
         Assert.Empty(store.ReceivedCalls());
         await sqs.DidNotReceive()
             .DeleteMessageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
@@ -983,7 +987,7 @@ public sealed class NotificationCommandConsumerTests : IDisposable
             ((ScalarValue)outcomes[0].Properties["Outcome"]).Value
         );
         AssertEcsTrace(outcomes[0], traceId);
-        AssertEcsTrace(Assert.Single(capture.Events, entry => entry.Level == LogEventLevel.Warning), traceId);
+        AssertEcsTrace(Assert.Single(capture.Events, entry => entry.Level == LogEventLevel.Error), traceId);
         AssertEcsTrace(outcomes[1], null);
         Assert.DoesNotContain(
             capture.Events,

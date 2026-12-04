@@ -475,7 +475,7 @@ public sealed class NotificationCommandSendTests : IDisposable
             }
         );
 
-        await RunUntilRetryWarning(consumer, logger);
+        await RunUntilRetryWarning(consumer, logger, receive ? LogLevel.Warning : LogLevel.Error);
 
         await notify
             .DidNotReceive()
@@ -834,7 +834,16 @@ public sealed class NotificationCommandSendTests : IDisposable
             measurement =>
                 Assert.All(
                     measurement.Tags,
-                    tag => Assert.True(tag.Key is "Service" or "NotificationType" or "Outcome" or "Consumer" or "Stage")
+                    tag =>
+                        Assert.True(
+                            tag.Key
+                                is "Service"
+                                    or "NotificationType"
+                                    or "Outcome"
+                                    or "Consumer"
+                                    or "Stage"
+                                    or "Severity"
+                        )
                 )
         );
         foreach (var value in PrivateValues.Split(' '))
@@ -1064,13 +1073,16 @@ public sealed class NotificationCommandSendTests : IDisposable
 
     private sealed record Measurement(string Name, double Value, string? Unit, KeyValuePair<string, object?>[] Tags);
 
-    private static async Task RunUntilRetryWarning(NotificationCommandConsumer consumer, RecordingLogger logger)
+    private static async Task RunUntilRetryWarning(
+        NotificationCommandConsumer consumer,
+        RecordingLogger logger,
+        LogLevel expectedLevel = LogLevel.Error
+    )
     {
         await consumer.StartAsync(TestContext.Current.CancellationToken);
         await logger.RetryWarning.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await consumer.StopAsync(TestContext.Current.CancellationToken);
-        Assert.Contains(LogLevel.Warning, logger.Levels);
-        Assert.DoesNotContain(logger.Levels, level => level >= LogLevel.Error);
+        Assert.Contains(expectedLevel, logger.Levels);
     }
 
     private NotificationCommandConsumer Consumer(
@@ -1229,7 +1241,7 @@ public sealed class NotificationCommandSendTests : IDisposable
             Levels.Add(logLevel);
             if (exception is not null)
                 Exceptions.Add(exception);
-            if (logLevel == LogLevel.Warning)
+            if (logLevel >= LogLevel.Warning)
                 RetryWarning.TrySetResult();
         }
     }
