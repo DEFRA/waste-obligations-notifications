@@ -150,7 +150,11 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
 
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        Assert.Contains(NotSubmittedReminderCutoverGuard.OutsideSendWindowReason, rejectedBody, StringComparison.Ordinal);
+        Assert.Contains(
+            NotSubmittedReminderCutoverGuard.OutsideSendWindowReason,
+            rejectedBody,
+            StringComparison.Ordinal
+        );
         Assert.Equal(NotSubmittedReminderCampaign.Email2.Name, status.GetProperty("campaign").GetString());
         Assert.Equal("not-started", status.GetProperty("status").GetString());
         Assert.Equal(1, host.State.UnsubmittedReads);
@@ -229,8 +233,7 @@ public sealed class NotSubmittedReminderAdminTests : IntegrationTestBase
             State = new NotSubmittedReminderHttpState { ObligationYear = obligationYear };
         }
 
-        public static Task<ReminderAdminHost> Start(TimeSpan scheduleOffset) =>
-            Start(scheduleOffset, overrides: null);
+        public static Task<ReminderAdminHost> Start(TimeSpan scheduleOffset) => Start(scheduleOffset, overrides: null);
 
         public static async Task<ReminderAdminHost> Start(
             TimeSpan scheduleOffset,
