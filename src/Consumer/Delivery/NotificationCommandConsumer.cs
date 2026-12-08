@@ -84,7 +84,7 @@ public sealed class NotificationCommandConsumer(
         {
             journeyMetrics.RecordFailure(NotificationJourneyValues.Consumer.Delivery, stage);
             // Dependency exceptions may contain payload or recipient data. Log a bounded category only.
-            LogFailure(exception, message.MessageId, notificationType, reference);
+            LogFailure(exception, message.MessageId, notificationType, reference, LogLevel.Error);
             throw;
         }
         finally
@@ -93,12 +93,19 @@ public sealed class NotificationCommandConsumer(
         }
     }
 
-    private void LogFailure(Exception exception, string? messageId, string? notificationType, string? reference)
+    private void LogFailure(
+        Exception exception,
+        string? messageId,
+        string? notificationType,
+        string? reference,
+        LogLevel level
+    )
     {
-        if (!logger.IsEnabled(LogLevel.Warning))
+        if (!logger.IsEnabled(level))
             return;
         var failure = exception as NotificationCommandProcessingException;
-        logger.LogWarning(
+        logger.Log(
+            level,
             "Notification command consumption failed for {NotificationType} from SQS message {MessageId} with Notify reference {NotifyReference}: {FailureReason} ({ExceptionType})",
             notificationType,
             messageId,
@@ -373,11 +380,20 @@ public sealed class NotificationCommandConsumer(
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
+            var level = exception
+                is NotificationCommandProcessingException
+                {
+                    Reason: NotificationCommandFailureReason.QueueError,
+                    ExceptionType: nameof(TimeoutException)
+                }
+                ? LogLevel.Warning
+                : LogLevel.Error;
             journeyMetrics.RecordFailure(
                 NotificationJourneyValues.Consumer.Delivery,
-                NotificationJourneyValues.Stage.Receive
+                NotificationJourneyValues.Stage.Receive,
+                severity: level == LogLevel.Warning ? "warning" : "error"
             );
-            LogFailure(exception, null, null, null);
+            LogFailure(exception, null, null, null, level);
             throw;
         }
     }

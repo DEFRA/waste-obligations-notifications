@@ -88,6 +88,7 @@ public static class MetricsExporter
             && value is NotificationJourneyValues.Consumer.Analytics or NotificationJourneyValues.Consumer.Delivery
         || name == MetricTags.Source && value == NotificationJourneyValues.Source.Analytics
         || name == MetricTags.FailureReason && AnalyticsFailureReason.IsKnown(value)
+        || name == MetricTags.Severity && value is "warning" or "error"
         || name == MetricTags.Stage
             && value
                 is NotificationJourneyValues.Stage.Receive

@@ -8,5 +8,6 @@ public static class MetricTags
     public const string Consumer = nameof(Consumer);
     public const string Stage = nameof(Stage);
     public const string FailureReason = nameof(FailureReason);
+    public static readonly string Severity = nameof(Severity);
     public const string Source = nameof(Source);
 }
