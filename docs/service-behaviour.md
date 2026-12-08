@@ -191,8 +191,8 @@ confirmed partial publications and replays. Counts describe attempts, not a
 conversion funnel: one event can produce zero or many commands.
 
 Analytics failure logs include their fixed reason, stage and acknowledgement state in
-one error entry. Delivery receive timeouts are warnings; other consumption failures
-are errors. Consumption failures in both consumers leave retry/recovery to SQS
+one entry. Receive timeouts in either consumer are warnings; other consumption failures,
+including unknown cancellation reasons, are errors. Consumption failures in both consumers leave retry/recovery to SQS
 and do not establish a terminal failure. AWS moves exhausted messages to the DLQ
 outside these handlers; monitor the separate queue/DLQ metrics for that boundary.
 Recognised UUID or 32-character hexadecimal `correlationId` values
