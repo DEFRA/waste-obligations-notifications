@@ -1080,9 +1080,14 @@ public sealed class NotificationCommandSendTests : IDisposable
     )
     {
         await consumer.StartAsync(TestContext.Current.CancellationToken);
-        await logger.RetryWarning.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await logger.ConsumptionFailure.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await consumer.StopAsync(TestContext.Current.CancellationToken);
-        Assert.Contains(expectedLevel, logger.Levels);
+        var failures = logger
+            .Messages.Zip(logger.Levels)
+            .Where(entry =>
+                entry.First.StartsWith("Notification command consumption failed", StringComparison.Ordinal)
+            );
+        Assert.Equal(expectedLevel, Assert.Single(failures).Second);
     }
 
     private NotificationCommandConsumer Consumer(
@@ -1223,6 +1228,8 @@ public sealed class NotificationCommandSendTests : IDisposable
         public List<LogLevel> Levels { get; } = [];
         public List<Exception> Exceptions { get; } = [];
         public TaskCompletionSource RetryWarning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ConsumptionFailure { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -1237,8 +1244,11 @@ public sealed class NotificationCommandSendTests : IDisposable
             Func<TState, Exception?, string> formatter
         )
         {
-            Messages.Add(formatter(state, exception));
+            var message = formatter(state, exception);
+            Messages.Add(message);
             Levels.Add(logLevel);
+            if (message.StartsWith("Notification command consumption failed", StringComparison.Ordinal))
+                ConsumptionFailure.TrySetResult();
             if (exception is not null)
                 Exceptions.Add(exception);
             if (logLevel >= LogLevel.Warning)

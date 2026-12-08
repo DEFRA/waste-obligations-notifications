@@ -80,7 +80,8 @@ public sealed class AnalyticsEventConsumer(
                         token
                     ),
                 options.Value.ReceiveTimeoutSeconds,
-                stoppingToken
+                stoppingToken,
+                normalizeTimeout: true
             );
 
             metrics.RecordPoll(NotificationJourneyValues.Consumer.Analytics);
@@ -274,7 +275,16 @@ public sealed class AnalyticsEventConsumer(
     )
     {
         var reason = AnalyticsFailureReason.Classify(exception, stage);
-        metrics.RecordFailure(NotificationJourneyValues.Consumer.Analytics, stage, reason);
+        var level =
+            stage == NotificationJourneyValues.Stage.Receive && exception is TimeoutException
+                ? LogLevel.Warning
+                : LogLevel.Error;
+        metrics.RecordFailure(
+            NotificationJourneyValues.Consumer.Analytics,
+            stage,
+            reason,
+            level == LogLevel.Warning ? "warning" : "error"
+        );
 
         var acknowledgementStatus = (stage, published) switch
         {
@@ -284,7 +294,8 @@ public sealed class AnalyticsEventConsumer(
             _ => "not acknowledged; left for queue retry/recovery",
         };
         // Dependency exception text can contain personal data. Keep one self-contained, safe failure log.
-        logger.LogError(
+        logger.Log(
+            level,
             "Analytics event consumption failed ({ExceptionType}) for event {EventId}, entity {EntityId} at {Stage} ({FailureReason}) for SQS message {MessageId}: {AcknowledgementStatus}",
             exception.GetType().Name,
             eventId,
@@ -337,13 +348,24 @@ public sealed class AnalyticsEventConsumer(
     private static async Task<T> RunBounded<T>(
         Func<CancellationToken, Task<T>> operation,
         int seconds,
-        CancellationToken stoppingToken
+        CancellationToken stoppingToken,
+        bool normalizeTimeout = false
     )
     {
         using var source = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         source.CancelAfter(TimeSpan.FromSeconds(seconds));
         var startedAt = Stopwatch.GetTimestamp();
-        var result = await operation(source.Token).WaitAsync(source.Token);
+        T result;
+        try
+        {
+            result = await operation(source.Token).WaitAsync(source.Token);
+        }
+        catch (OperationCanceledException exception)
+            when (normalizeTimeout && source.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("Analytics receive exceeded its configured timeout.", exception);
+        }
+
         stoppingToken.ThrowIfCancellationRequested();
         if (Stopwatch.GetElapsedTime(startedAt) >= TimeSpan.FromSeconds(seconds))
             throw new TimeoutException("Analytics dependency exceeded its timeout.");

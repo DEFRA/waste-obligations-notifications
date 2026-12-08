@@ -249,11 +249,58 @@ public class AnalyticsEventConsumerTests
         );
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Start_WhenReceiveTimesOut_ShouldLogAndRecordWarning(bool deadlineExpires)
+    {
+        var sqsClient = Substitute.For<IAmazonSQS>();
+        sqsClient
+            .ReceiveMessageAsync(Arg.Any<ReceiveMessageRequest>(), Arg.Any<CancellationToken>())
+            .Returns(
+                deadlineExpires
+                    ? call => WaitForCancellation(call.Arg<CancellationToken>())
+                    : FailureThenWait(new TimeoutException("unsafe detail"))
+            );
+        var logger = new RecordingLogger<AnalyticsEventConsumer>();
+        var metrics = Substitute.For<Defra.WasteObligations.Consumer.Utils.Metrics.INotificationJourneyMetrics>();
+        using var subject = CreateSubject(sqsClient, logger, metrics: metrics, receiveTimeoutSeconds: 2);
+
+        await subject.StartAsync(TestContext.Current.CancellationToken);
+        await logger.WaitForMessage("Analytics event consumption failed", TestContext.Current.CancellationToken);
+        await subject.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Levels));
+        Assert.DoesNotContain(logger.Messages, message => message.Contains("unsafe detail", StringComparison.Ordinal));
+        metrics.Received(1).RecordFailure("analytics", "receive", "dependency-timeout", "warning");
+    }
+
+    [Fact]
+    public async Task Start_WhenReceiveIsCancelledWithoutDeadline_ShouldLogAndRecordError()
+    {
+        var sqsClient = Substitute.For<IAmazonSQS>();
+        sqsClient
+            .ReceiveMessageAsync(Arg.Any<ReceiveMessageRequest>(), Arg.Any<CancellationToken>())
+            .Returns(FailureThenWait(new OperationCanceledException("unexpected cancellation")));
+        var logger = new RecordingLogger<AnalyticsEventConsumer>();
+        var metrics = Substitute.For<Defra.WasteObligations.Consumer.Utils.Metrics.INotificationJourneyMetrics>();
+        using var subject = CreateSubject(sqsClient, logger, metrics: metrics);
+
+        await subject.StartAsync(TestContext.Current.CancellationToken);
+        await logger.WaitForMessage("Analytics event consumption failed", TestContext.Current.CancellationToken);
+        await subject.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(LogLevel.Error, Assert.Single(logger.Levels));
+        metrics.Received(1).RecordFailure("analytics", "receive", "dependency-timeout", "error");
+    }
+
     private static AnalyticsEventConsumer CreateSubject(
         IAmazonSQS sqsClient,
         ILogger<AnalyticsEventConsumer>? logger = null,
         bool processingEnabled = true,
-        int pollIntervalSeconds = 1
+        int pollIntervalSeconds = 1,
+        Defra.WasteObligations.Consumer.Utils.Metrics.INotificationJourneyMetrics? metrics = null,
+        int receiveTimeoutSeconds = 30
     ) =>
         new(
             sqsClient,
@@ -264,6 +311,7 @@ public class AnalyticsEventConsumerTests
                     ProcessingEnabled = processingEnabled,
                     WaitTimeSeconds = 1,
                     PollIntervalSeconds = pollIntervalSeconds,
+                    ReceiveTimeoutSeconds = receiveTimeoutSeconds,
                 }
             ),
             logger ?? new RecordingLogger<AnalyticsEventConsumer>(),
@@ -292,7 +340,7 @@ public class AnalyticsEventConsumerTests
                 new NotificationCommandDigest(DeliveryOptions())
             ),
             new NotificationCommandDigest(DeliveryOptions()),
-            Substitute.For<Defra.WasteObligations.Consumer.Utils.Metrics.INotificationJourneyMetrics>()
+            metrics ?? Substitute.For<Defra.WasteObligations.Consumer.Utils.Metrics.INotificationJourneyMetrics>()
         );
 
     private static IOptions<NotificationCommandDeliveryOptions> DeliveryOptions() =>
