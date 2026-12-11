@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/aspnet@sha256:446dbac5f41166b69462c29c109999b5bfc893993c4fe112cfe4a25e953272c5 AS base
+FROM mcr.microsoft.com/dotnet/aspnet@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS base
 WORKDIR /app
 
 RUN apt update && \
