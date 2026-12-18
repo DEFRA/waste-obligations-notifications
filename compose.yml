@@ -33,7 +33,7 @@ services:
       retries: 10
 
   mongo:
-    image: mongo:7.0.43@sha256:9854f7139445d766a9523571d6f047530c45547460ffcf8259eb2bf4264632ca
+    image: mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
     command: ["mongod", "--bind_ip_all", "--setParameter", "enableTestCommands=1"]
     ports:
       - '27017:27017'
