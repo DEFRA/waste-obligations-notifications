@@ -1,8 +1,8 @@
 using System.Net;
-using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Polly;
+using Polly.Telemetry;
 
 namespace Defra.WasteObligations.Consumer.Services.Http;
 
@@ -38,14 +38,37 @@ public static class DownstreamHttpExtensions
         builder.ConfigurePrimaryHttpMessageHandler(() =>
             DownstreamHttpHandler.Create(useProxy, renewPooledConnections)
         );
+        return builder.AddDownstreamResilience<TOptions>(name);
+    }
+
+    public static IHttpClientBuilder AddDownstreamResilience<TOptions>(this IHttpClientBuilder builder, string name)
+        where TOptions : DownstreamOptions
+    {
+        builder
+            .Services.AddOptions<TOptions>()
+            .Validate(
+                x => x.OnRetrySeverity is LogLevel.None or LogLevel.Debug or LogLevel.Information or LogLevel.Warning,
+                $"{name}:OnRetrySeverity must be None, Debug, Information or Warning"
+            );
+
+        // HTTP and Polly's default logs can include raw exception messages.
         builder.RemoveAllLoggers();
         builder.AddResilienceHandler(
             name,
             (pipeline, context) =>
             {
                 var options = context.ServiceProvider.GetRequiredService<IOptions<TOptions>>().Value;
-                pipeline.ConfigureTelemetry(NullLoggerFactory.Instance);
+                var telemetry = new TelemetryOptions { LoggerFactory = NullLoggerFactory.Instance };
+                if (options.OnRetrySeverity != LogLevel.None)
+                {
+                    var logger = context.ServiceProvider.GetRequiredService<ILogger<DownstreamRetryListener>>();
+                    telemetry.TelemetryListeners.Add(
+                        new DownstreamRetryListener(logger, name, options.OnRetrySeverity)
+                    );
+                }
+
                 pipeline
+                    .ConfigureTelemetry(telemetry)
                     .AddTimeout(options.TotalRequestTimeout)
                     .AddRetry(options.Retry)
                     .AddTimeout(options.AttemptTimeout);

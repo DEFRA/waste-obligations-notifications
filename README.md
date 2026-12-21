@@ -74,6 +74,13 @@ Resilience settings are bound under `WasteObligations`, `WasteOrganisations`,
 `AccountBackend` and `AccountOAuth`. See their
 [clients](src/Consumer/Services) and
 [shared timeout/retry options](src/Consumer/Services/Http/DownstreamOptions.cs).
+Polly logs one warning when it schedules a retry. The consumer reports the final
+failure with its processing context. To change retry logging for one client, set
+`OnRetrySeverity` in its existing section, for example
+`WasteOrganisations__OnRetrySeverity=Information`. Use `None` to silence retries.
+The [retry listener](src/Consumer/Services/Http/DownstreamRetryListener.cs) omits
+exception messages, request URLs and payloads. Notify uses separate delivery diagnostics.
+
 The outer [analytics budget](src/Consumer/Consumers/AnalyticsEventConsumerOptions.cs)
 remains authoritative. Measure peak/retry enrichment and publication latency and
 check actual queue visibility/redrive settings before activation; defaults are

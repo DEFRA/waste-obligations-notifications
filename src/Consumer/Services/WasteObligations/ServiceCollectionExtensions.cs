@@ -1,9 +1,6 @@
 using Defra.WasteObligations.Consumer.Consumers;
 using Defra.WasteObligations.Consumer.Services.Http;
-using Microsoft.Extensions.Http.Resilience;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Polly;
 
 namespace Defra.WasteObligations.Consumer.Services.WasteObligations;
 
@@ -42,23 +39,7 @@ public static class ServiceCollectionExtensions
                 }
             )
             .ConfigurePrimaryHttpMessageHandler(() => DownstreamHttpHandler.Create(useProxy: false))
-            // Default HTTP failure logs attach raw exception messages, which can contain private data.
-            // Keep the consumer's fixed failure reasons and safe correlation instead.
-            .RemoveAllLoggers()
-            .AddResilienceHandler(
-                WasteObligationsOptions.SectionName,
-                (builder, context) =>
-                {
-                    var options = context.ServiceProvider.GetRequiredService<IOptions<WasteObligationsOptions>>().Value;
-
-                    // Exception text can contain private downstream data. Scope suppression to this pipeline.
-                    builder.ConfigureTelemetry(NullLoggerFactory.Instance);
-                    builder
-                        .AddTimeout(options.TotalRequestTimeout)
-                        .AddRetry(options.Retry)
-                        .AddTimeout(options.AttemptTimeout);
-                }
-            );
+            .AddDownstreamResilience<WasteObligationsOptions>(WasteObligationsOptions.SectionName);
 
         return services;
     }
