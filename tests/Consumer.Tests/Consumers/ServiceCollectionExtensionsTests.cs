@@ -2,7 +2,9 @@ using System.Net;
 using Amazon.SQS;
 using Defra.WasteObligations.Consumer.Consumers;
 using Defra.WasteObligations.Consumer.Notifications;
+using Defra.WasteObligations.Consumer.Services.AccountBackend;
 using Defra.WasteObligations.Consumer.Services.WasteObligations;
+using Defra.WasteObligations.Consumer.Services.WasteOrganisations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -423,6 +425,106 @@ public class ServiceCollectionExtensionsTests
         Assert.Equal(retries + 1, handler.RequestCount);
     }
 
+    [Theory]
+    [InlineData(nameof(IWasteObligationsClient), "WasteObligations", LogLevel.Warning)]
+    [InlineData(nameof(IWasteOrganisationsClient), "WasteOrganisations", LogLevel.Information)]
+    [InlineData(nameof(IAccountBackendClient), "AccountBackend", LogLevel.None)]
+    [InlineData(AccountTokenProvider.HttpClientName, "AccountOAuth", LogLevel.Warning)]
+    public async Task WhenRetriesExhausted_ShouldLogOnlyScheduledRetriesAtIntegrationLevel(
+        string clientName,
+        string section,
+        LogLevel expectedLevel
+    )
+    {
+        var configuration = CreateConfiguration();
+        configuration["WasteOrganisations:OnRetrySeverity"] = "Information";
+        configuration["AccountBackend:OnRetrySeverity"] = "None";
+        configuration[$"{section}:Retry:Delay"] = "00:00:00";
+        using var logs = new CapturedLogs();
+        using var handler = new ReadHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
+        services.AddAnalyticsEventConsumer(configuration);
+        services.AddHttpClient(clientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        using var provider = services.BuildServiceProvider();
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(clientName);
+
+        using var response = await client.GetAsync(
+            "https://example.test/private-url",
+            TestContext.Current.CancellationToken
+        );
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(3, handler.RequestCount);
+        Assert.Equal(expectedLevel == LogLevel.None ? 0 : 2, logs.Retries.Count);
+        Assert.All(
+            logs.Retries,
+            retry =>
+            {
+                Assert.Equal(expectedLevel, retry.Level);
+                Assert.Contains(section, retry.Message, StringComparison.Ordinal);
+                Assert.Contains("503", retry.Message, StringComparison.Ordinal);
+            }
+        );
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("private-url", StringComparison.Ordinal));
+        Assert.Empty(logs.Exceptions);
+    }
+
+    [Fact]
+    public async Task WhenAttemptTimesOut_ShouldLogOneWarningBeforeRecovery()
+    {
+        var configuration = CreateConfiguration();
+        configuration["WasteObligations:Retry:Delay"] = "00:00:00";
+        configuration["WasteObligations:AttemptTimeout:Timeout"] = "00:00:00.05";
+        using var logs = new CapturedLogs();
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
+        services.AddAnalyticsEventConsumer(configuration);
+        services
+            .AddHttpClient(nameof(IWasteObligationsClient))
+            .ConfigurePrimaryHttpMessageHandler(() => new TimeoutOnceHandler());
+        using var provider = services.BuildServiceProvider();
+        using var client = provider
+            .GetRequiredService<IHttpClientFactory>()
+            .CreateClient(nameof(IWasteObligationsClient));
+
+        using var response = await client.GetAsync("/", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var retry = Assert.Single(logs.Retries);
+        Assert.Equal(LogLevel.Warning, retry.Level);
+        Assert.Contains("TimeoutRejectedException", retry.Message, StringComparison.Ordinal);
+        Assert.Empty(logs.Exceptions);
+    }
+
+    [Fact]
+    public void WhenRetrySeverityIsError_ShouldRejectConfiguration()
+    {
+        var configuration = CreateConfiguration();
+        configuration["WasteObligations:OnRetrySeverity"] = "Error";
+        using var provider = new ServiceCollection().AddAnalyticsEventConsumer(configuration).BuildServiceProvider();
+
+        Assert.Throws<OptionsValidationException>(() =>
+            provider.GetRequiredService<IOptions<WasteObligationsOptions>>().Value
+        );
+    }
+
+    private sealed class TimeoutOnceHandler : HttpMessageHandler
+    {
+        private int _attempts;
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            if (++_attempts == 1)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
     [Fact]
     public async Task WhenTransientReadExceptionContainsPrivateData_ShouldRetryWithoutLoggingIt()
     {
@@ -515,10 +617,12 @@ public class ServiceCollectionExtensionsTests
     private sealed class CapturedLogs : ILoggerProvider
     {
         public List<string> Messages { get; } = [];
+        public List<(LogLevel Level, string Message)> Retries { get; } = [];
 
         public List<(string Category, Exception Exception)> Exceptions { get; } = [];
 
-        public ILogger CreateLogger(string categoryName) => new CapturedLogger(categoryName, Messages, Exceptions);
+        public ILogger CreateLogger(string categoryName) =>
+            new CapturedLogger(categoryName, Messages, Exceptions, Retries);
 
         public void Dispose() { }
     }
@@ -526,7 +630,8 @@ public class ServiceCollectionExtensionsTests
     private sealed class CapturedLogger(
         string category,
         List<string> messages,
-        List<(string Category, Exception Exception)> exceptions
+        List<(string Category, Exception Exception)> exceptions,
+        List<(LogLevel Level, string Message)> retries
     ) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state)
@@ -542,7 +647,10 @@ public class ServiceCollectionExtensionsTests
             Func<TState, Exception?, string> formatter
         )
         {
-            messages.Add(formatter(state, exception) + exception);
+            var message = formatter(state, exception);
+            messages.Add(message + exception);
+            if (category.EndsWith(".DownstreamRetryListener", StringComparison.Ordinal))
+                retries.Add((logLevel, message));
             if (exception is not null)
                 exceptions.Add((category, exception));
         }
